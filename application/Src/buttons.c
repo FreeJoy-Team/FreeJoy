@@ -23,6 +23,7 @@
   */
 
 #include "buttons.h"
+#include "encoders.h"
 #include "string.h"
 
 uint8_t												raw_buttons_data[MAX_BUTTONS_NUM];
@@ -33,7 +34,7 @@ uint8_t												log_buttons_data[MAX_BUTTONS_NUM/8];
 button_data_t 								out_buttons_data[MAX_BUTTONS_NUM/8];
 pov_data_t 										pov_data[MAX_POVS_NUM];
 uint8_t												pov_pos[MAX_POVS_NUM];
-uint8_t												shifts_state = 0;
+volatile uint8_t												shifts_state = 0;
 uint8_t												a2b_first = 0;
 uint8_t												a2b_last = 0;
 volatile uint8_t							button_mutex = 0;
@@ -53,7 +54,7 @@ void ButtonsDebounceProcess (dev_config_t * p_dev_config)
 	for (uint8_t i=0; i<MAX_BUTTONS_NUM; i++)
 	{
 			// set a2b debounce
-			if (a2b_first != a2b_last && i > a2b_first && i <= a2b_last)
+			if (a2b_first != a2b_last && i >= a2b_first && i < a2b_last)
 			{
 				debounce = p_dev_config->a2b_debounce_ms;
 			}
@@ -63,7 +64,7 @@ void ButtonsDebounceProcess (dev_config_t * p_dev_config)
 			}
 		
 			physical_buttons_state[i].prev_pin_state = physical_buttons_state[i].pin_state;
-			physical_buttons_state[i].pin_state = raw_buttons_data[i];
+			physical_buttons_state[i].pin_state = ((const volatile uint8_t *)raw_buttons_data)[i];
 		
 			// set timestamp if state changed
 			if (!physical_buttons_state[i].changed && physical_buttons_state[i].pin_state != physical_buttons_state[i].prev_pin_state)		
@@ -311,19 +312,19 @@ void LogicalButtonProcessState (logical_buttons_state_t * p_button_state, uint8_
 			case POV4_DOWN:
 			case POV4_LEFT:
 				pov_group = 3;
-			
+                // fall through
 			case POV3_UP:
 			case POV3_RIGHT:
 			case POV3_DOWN:
 			case POV3_LEFT:	
 				if (!pov_group) pov_group = 2;
-			
+                // fall through
 			case POV2_UP:
 			case POV2_RIGHT:
 			case POV2_DOWN:
 			case POV2_LEFT:		
 				if (!pov_group) pov_group = 1;
-			
+                // fall through
 			case POV1_UP:
 			case POV1_RIGHT:
 			case POV1_DOWN:
@@ -700,246 +701,137 @@ uint8_t DirectButtonGet (uint8_t pin_num,  dev_config_t * p_dev_config)
 	}	
 }
 
-/**
-  * @brief  Getting buttons states of matrix buttons
-	* @param  raw_button_data_buf: Pointer to raw buttons data buffer
-	* @param  p_dev_config: Pointer to device configuration
-	* @param  pos: Pointer to button position counter
-  * @retval None
-  */
-void MaxtrixButtonsGet (uint8_t * raw_button_data_buf, dev_config_t * p_dev_config, uint8_t * pos)
+// Configuration is immutable until reboot. Keep the physical ordering used by
+// the configurator: matrix, shift registers, axis zones, then GPIO buttons.
+static int8_t firstButton[MAX_BUTTONS_NUM], nextButton[MAX_BUTTONS_NUM];
+static uint8_t shiftMask[MAX_BUTTONS_NUM];
+static uint32_t encoderRows, encoderPins;
+static uint8_t encoderChains, encoderZones;
+static uint8_t columns[USED_PINS_NUM], columnCount, physicalCount;
+static volatile uint32_t reportsSent;
+
+static uint8_t encoderInput(const dev_config_t *cfg, unsigned physical)
 {
-	// get matrix buttons
-	for (int i=0; i<USED_PINS_NUM; i++)
-	{
-		if ((p_dev_config->pins[i] == BUTTON_ROW) && ((*pos) < MAX_BUTTONS_NUM))
-		{
-			// tie Row pin to ground
-			GPIO_WriteBit(pin_config[i].port, pin_config[i].pin, Bit_RESET);
-			
-			// get states at Columns
-			for (int k=0; k<USED_PINS_NUM; k++)
-			{
-				if (p_dev_config->pins[k] == BUTTON_COLUMN && (*pos) < MAX_BUTTONS_NUM)
-				{ 
-					raw_button_data_buf[*pos] = DirectButtonGet(k, p_dev_config);
-					(*pos)++;
-				}
-			}
-			// return Row pin to Hi-Z state
-			GPIO_WriteBit(pin_config[i].port, pin_config[i].pin, Bit_SET);
-		}
-	}
+    for (int j = firstButton[physical]; j >= 0; j = nextButton[j]) {
+        if (cfg->buttons[j].type == ENCODER_INPUT_A || cfg->buttons[j].type == ENCODER_INPUT_B) return 1;
+    }
+    return 0;
 }
 
-/**
-  * @brief  Getting buttons states of single buttons
-	* @param  raw_button_data_buf: Pointer to raw buttons data buffer
-	* @param  p_dev_config: Pointer to device configuration
-	* @param  pos: Pointer to button position counter
-  * @retval None
-  */
-void SingleButtonsGet (uint8_t * raw_button_data_buf, dev_config_t * p_dev_config, uint8_t * pos)
+void ButtonsInit(dev_config_t *cfg)
 {
-	for (int i=0; i<USED_PINS_NUM; i++)
-	{
-		if (p_dev_config->pins[i] == BUTTON_GND || 
-				p_dev_config->pins[i] == BUTTON_VCC)
-		{
-			if ((*pos) < MAX_BUTTONS_NUM)
-			{
-				raw_button_data_buf[*pos] = DirectButtonGet(i, p_dev_config);
-				(*pos)++;
-			}
-			else break;
-		}
-	}
+    memset(firstButton, -1, sizeof(firstButton));
+    memset(shiftMask, 0, sizeof(shiftMask));
+    encoderRows = encoderPins = encoderChains = encoderZones = columnCount = 0;
+    for (int j = MAX_BUTTONS_NUM - 1; j >= 0; --j) {
+        const button_t *b = &cfg->buttons[j];
+        int p = b->physical_num;
+        if (p < 0) continue;
+        nextButton[j] = firstButton[p];
+        firstButton[p] = j;
+        if (b->shift_modificator)
+            shiftMask[p] |= 1U << (b->shift_modificator - 1);
+    }
+    unsigned p = 0;
+    for (unsigned i = 0; i < USED_PINS_NUM; ++i)
+        if (cfg->pins[i] == BUTTON_COLUMN) columns[columnCount++] = i;
+    for (unsigned i = 0; i < USED_PINS_NUM; ++i) {
+        if (cfg->pins[i] != BUTTON_ROW) continue;
+        for (unsigned k = 0; k < columnCount && p < MAX_BUTTONS_NUM; ++k, ++p)
+            if (encoderInput(cfg, p)) encoderRows |= 1UL << i;
+    }
+    for (unsigned i = 0; i < MAX_SHIFT_REG_NUM; ++i) {
+        uint8_t count = ShiftRegisterCount(i);
+        for (unsigned k = 0; k < count && p < MAX_BUTTONS_NUM; ++k, ++p)
+            if (encoderInput(cfg, p)) encoderChains |= 1U << i;
+    }
+    a2b_first = p;
+    for (unsigned i = 0; i < MAX_AXIS_NUM; ++i)
+        for (unsigned k = 0; k < cfg->axes_to_buttons[i].buttons_cnt && p < MAX_BUTTONS_NUM; ++k, ++p)
+            if (encoderInput(cfg, p)) encoderZones = 1;
+    a2b_last = p;
+    for (unsigned i = 0; i < USED_PINS_NUM && p < MAX_BUTTONS_NUM; ++i) {
+        if (cfg->pins[i] == BUTTON_GND || cfg->pins[i] == BUTTON_VCC) {
+            if (encoderInput(cfg, p)) encoderPins |= 1UL << i;
+            ++p;
+        }
+    }
+    physicalCount = p;
 }
 
-
-uint8_t ButtonsReadPhysical(dev_config_t * p_dev_config, uint8_t * p_buf)
+uint8_t ButtonsPhysicalCount(void)
 {
-	uint8_t pos = 0;
-	
-	// Getting physical buttons states
-	MaxtrixButtonsGet(p_buf, p_dev_config, &pos);
-	ShiftRegistersGet(p_buf, p_dev_config, &pos);
-	a2b_first = pos;
-	AxisToButtonsGet(p_buf, p_dev_config, &pos);
-	a2b_last = pos;
-	SingleButtonsGet(p_buf, p_dev_config, &pos);
-	
-	return pos;
+    return physicalCount;
 }
 
-/**
-  * @brief  Checking all buttons routine
-	* @param  p_dev_config: Pointer to device configuration
-  * @retval None
-  */
-void ButtonsReadLogical (dev_config_t * p_dev_config)
+void ButtonsReadPhysical(dev_config_t *cfg, uint8_t encoderOnly)
 {
-	// Process regular buttons
-	for (uint8_t i=0; i<MAX_BUTTONS_NUM; i++)
-	{
-		uint8_t shift_num = 0;
-		
-		// check logical buttons to have shift modificators							// disable if no shift?
-		if (p_dev_config->shift_config[0].button >=0 ||										// or shift_config[*].button ?
-				p_dev_config->shift_config[1].button >=0 ||
-				p_dev_config->shift_config[2].button >=0 ||
-				p_dev_config->shift_config[3].button >=0 ||
-				p_dev_config->shift_config[4].button >=0)	
-		{
-			for (uint8_t j=0; j<MAX_BUTTONS_NUM; j++)
-			{
-				int8_t btn = p_dev_config->buttons[j].physical_num;
-				
-				if (btn == i && (p_dev_config->buttons[j].shift_modificator))				// we found button with shift modificator 
-				{
-					shift_num = p_dev_config->buttons[j].shift_modificator;
-					if (shifts_state & 1<<(shift_num-1))											// shift pressed for this button
-					{
-						logical_buttons_state[j].prev_physical_state = logical_buttons_state[j].curr_physical_state;
-						logical_buttons_state[j].curr_physical_state = physical_buttons_state[p_dev_config->buttons[j].physical_num].current_state;
-						
-						LogicalButtonProcessState(&logical_buttons_state[j], pov_pos, p_dev_config, j);
-					}
-					else if (logical_buttons_state[j].current_state)	// shift released for this button
-					{
-						// disable button
-						logical_buttons_state[j].delay_act = BUTTON_ACTION_IDLE;
-						logical_buttons_state[j].on_state = 0;
-						logical_buttons_state[j].off_state = 0;
-						logical_buttons_state[j].current_state = 0;
-						logical_buttons_state[j].curr_physical_state = 0;
-						logical_buttons_state[j].time_last = 0;			
-						LogicalButtonProcessState(&logical_buttons_state[j], pov_pos, p_dev_config, j);
-					}
-				}
-			}
-		}
-		
-		if (shift_num == 0)		// we found not shift modificated physical button
-		{
-			for (uint8_t j=0; j<MAX_BUTTONS_NUM; j++)
-			{
-				if (p_dev_config->buttons[j].physical_num == i)		// we found corresponding logical button
-				{
-					logical_buttons_state[j].prev_physical_state = logical_buttons_state[j].curr_physical_state;
-					logical_buttons_state[j].curr_physical_state = physical_buttons_state[p_dev_config->buttons[j].physical_num].current_state;		
-					
-					LogicalButtonProcessState(&logical_buttons_state[j], pov_pos, p_dev_config, j);
-				}
-			}
-		}		
-		else	// check if shift is released for modificated physical button
-		{
-			for (uint8_t j=0; j<MAX_BUTTONS_NUM; j++)
-			{
-				if (p_dev_config->buttons[j].physical_num == i && (shifts_state) == 0 &&
-					(p_dev_config->buttons[j].shift_modificator) == 0)
-				{
-					logical_buttons_state[j].prev_physical_state = logical_buttons_state[j].curr_physical_state;
-					logical_buttons_state[j].curr_physical_state = physical_buttons_state[p_dev_config->buttons[j].physical_num].current_state;
-					
-					LogicalButtonProcessState(&logical_buttons_state[j], pov_pos, p_dev_config, j);
-				}
-				// shift pressed
-				else if (p_dev_config->buttons[j].physical_num == i && shifts_state & (1<<0) &&
-					(p_dev_config->buttons[j].shift_modificator) == 0)
-				{
-					// disable button
-					if (logical_buttons_state[j].current_state)	
-					{
-						logical_buttons_state[j].delay_act = BUTTON_ACTION_IDLE;
-						logical_buttons_state[j].on_state = 0;
-						logical_buttons_state[j].off_state = 0;
-						logical_buttons_state[j].current_state = 0;
-						logical_buttons_state[j].curr_physical_state = 0;
-						logical_buttons_state[j].time_last = 0;
-						LogicalButtonProcessState(&logical_buttons_state[j], pov_pos, p_dev_config, j);
-					}	
-				}
-				else if (p_dev_config->buttons[j].physical_num == i && shifts_state & (1<<1)	&&
-					(p_dev_config->buttons[j].shift_modificator) == 0)
-				{
-					// disable button
-					if (logical_buttons_state[j].current_state)	
-					{
-						logical_buttons_state[j].delay_act = BUTTON_ACTION_IDLE;
-						logical_buttons_state[j].on_state = 0;
-						logical_buttons_state[j].off_state = 0;
-						logical_buttons_state[j].current_state = 0;	
-						logical_buttons_state[j].curr_physical_state = 0;
-						logical_buttons_state[j].time_last = 0;						
-						LogicalButtonProcessState(&logical_buttons_state[j], pov_pos, p_dev_config, j);
-					}		
-				}
-				else if (p_dev_config->buttons[j].physical_num == i && shifts_state & (1<<2) &&
-					(p_dev_config->buttons[j].shift_modificator) == 0)
-				{
-					// disable button
-					if (logical_buttons_state[j].current_state)	
-					{
-						logical_buttons_state[j].delay_act = BUTTON_ACTION_IDLE;
-						logical_buttons_state[j].on_state = 0;
-						logical_buttons_state[j].off_state = 0;
-						logical_buttons_state[j].current_state = 0;	
-						logical_buttons_state[j].curr_physical_state = 0;						
-						logical_buttons_state[j].time_last = 0;						
-						LogicalButtonProcessState(&logical_buttons_state[j], pov_pos, p_dev_config, j);
-					}	
-				}
-				else if (p_dev_config->buttons[j].physical_num == i && shifts_state & (1<<3) &&
-					(p_dev_config->buttons[j].shift_modificator) == 0)
-				{
-					// disable button
-					if (logical_buttons_state[j].current_state)	
-					{
-						logical_buttons_state[j].delay_act = BUTTON_ACTION_IDLE;
-						logical_buttons_state[j].on_state = 0;
-						logical_buttons_state[j].off_state = 0;
-						logical_buttons_state[j].current_state = 0;
-						logical_buttons_state[j].curr_physical_state = 0;
-						logical_buttons_state[j].time_last = 0;									
-						LogicalButtonProcessState(&logical_buttons_state[j], pov_pos, p_dev_config, j);
-					}		
-				}
-				else if (p_dev_config->buttons[j].physical_num == i && shifts_state & (1<<4) &&
-					(p_dev_config->buttons[j].shift_modificator) == 0)
-				{
-					// disable button
-					if (logical_buttons_state[j].current_state)	
-					{
-						logical_buttons_state[j].delay_act = BUTTON_ACTION_IDLE;
-						logical_buttons_state[j].on_state = 0;
-						logical_buttons_state[j].off_state = 0;
-						logical_buttons_state[j].current_state = 0;
-						logical_buttons_state[j].curr_physical_state = 0;
-						logical_buttons_state[j].time_last = 0;									
-						LogicalButtonProcessState(&logical_buttons_state[j], pov_pos, p_dev_config, j);
-					}	
-				}
-			}
-		}
-	}	
-	
-	shifts_state = 0;
-	for (uint8_t i=0; i<5; i++)
-	{
-		if (p_dev_config->shift_config[i].button >= 0)
-		{				
-			shifts_state |= (logical_buttons_state[p_dev_config->shift_config[i].button].current_state << i);
-		}
-	}
-	
-	// convert data to report format	
-	uint8_t k = 0;
-	
-	// buttons read is permitted
-	button_mutex = 1;
-	
+    if (encoderOnly && !(encoderRows || encoderPins || encoderChains || encoderZones)) return;
+    uint8_t pos = 0;
+    for (unsigned i = 0; i < USED_PINS_NUM && pos < MAX_BUTTONS_NUM; ++i) {
+        if (cfg->pins[i] != BUTTON_ROW) continue;
+        if (encoderOnly && !(encoderRows & (1UL << i))) {
+            pos += columnCount;
+            continue;
+        }
+        GPIO_WriteBit(pin_config[i].port, pin_config[i].pin, Bit_RESET);
+        for (unsigned k = 0; k < columnCount && pos < MAX_BUTTONS_NUM; ++k)
+            raw_buttons_data[pos++] = DirectButtonGet(columns[k], cfg);
+        GPIO_WriteBit(pin_config[i].port, pin_config[i].pin, Bit_SET);
+    }
+    if (!encoderOnly || encoderChains)
+        ShiftRegistersGet(raw_buttons_data, &pos, encoderOnly ? encoderChains : 0xff);
+    pos = a2b_first;
+    if (pos < a2b_last && (!encoderOnly || encoderZones))
+        AxisToButtonsGet(raw_buttons_data, cfg, &pos);
+    pos = a2b_last;
+    for (unsigned i = 0; i < USED_PINS_NUM && pos < MAX_BUTTONS_NUM; ++i) {
+        if (cfg->pins[i] == BUTTON_GND || cfg->pins[i] == BUTTON_VCC) {
+            if (!encoderOnly || (encoderPins & (1UL << i)))
+                raw_buttons_data[pos] = DirectButtonGet(i, cfg);
+            ++pos;
+        }
+    }
+}
+
+// Called from TIM2 only when EP1 accepted a fresh report.
+void ButtonsReportSent(void)
+{
+    if (!button_mutex) ++reportsSent;
+}
+
+void ButtonsReadLogical(dev_config_t *p_dev_config)
+{
+    const uint8_t layers = shifts_state;
+    for (int i = 0; i < physicalCount; ++i) {
+        for (int j = firstButton[i]; j >= 0; j = nextButton[j]) {
+            const button_t *b = &p_dev_config->buttons[j];
+            if (b->type == ENCODER_INPUT_A || b->type == ENCODER_INPUT_B) continue;
+            logical_buttons_state_t *s = &logical_buttons_state[j];
+            uint8_t layer = b->shift_modificator;
+            if (layer ? (layers & (1U << (layer - 1))) : !(shiftMask[i] && layers)) {
+                s->prev_physical_state = s->curr_physical_state;
+                s->curr_physical_state = physical_buttons_state[i].current_state;
+            } else if (s->current_state) {
+                s->delay_act = BUTTON_ACTION_IDLE;
+                s->on_state = s->off_state = s->current_state = s->curr_physical_state = 0;
+                s->time_last = 0;
+            } else continue;
+            LogicalButtonProcessState(s, pov_pos, p_dev_config, j);
+        }
+    }
+
+    button_mutex = 1;
+    EncoderPulses(p_dev_config, reportsSent, (uint32_t)GetMillis());
+    uint8_t nextLayers = 0;
+    for (unsigned i = 0; i < 5; ++i) {
+        int j = p_dev_config->shift_config[i].button;
+        if (j >= 0 && j < MAX_BUTTONS_NUM)
+            nextLayers |= logical_buttons_state[j].current_state << i;
+    }
+    shifts_state = nextLayers;
+    uint8_t k = 0;
+
 	memset(out_buttons_data, 0, sizeof(out_buttons_data));
 	memset(log_buttons_data, 0, sizeof(log_buttons_data));
 	memset(phy_buttons_data, 0, sizeof(phy_buttons_data));
@@ -1035,7 +927,7 @@ void ButtonsGet (uint8_t * out_data, uint8_t * log_data, uint8_t * phy_data, uin
 	}
 	if (shift_data != NULL  && !button_mutex)
 	{
-		memcpy(shift_data, &shifts_state, sizeof(shifts_state));
+		*shift_data = shifts_state;
 	}
 }
 /**

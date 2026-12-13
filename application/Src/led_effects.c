@@ -91,13 +91,7 @@ void LedEffect_Init(dev_config_t * p_dev_config)
 		else if (p_dev_config->rgb_effect == WS2812B_STATIC || p_dev_config->rgb_effect == WS2812B_FLOW)
 		{
 			// reset leds color
-			argb_led_t rgb[NUM_RGB_LEDS];
-			for (uint8_t i = 0; i < NUM_RGB_LEDS; i ++)
-			{
-				rgb[i].color.r = 0;
-				rgb[i].color.g = 0;
-				rgb[i].color.b = 0;
-			}
+			argb_led_t rgb[NUM_RGB_LEDS] = {0};
 			
 			for (uint8_t i = 0; i < p_dev_config->rgb_count; i++) 
 			{
@@ -110,13 +104,7 @@ void LedEffect_Init(dev_config_t * p_dev_config)
 		else
 		{
 			// reset leds color
-			argb_led_t rgb[NUM_RGB_LEDS];
-			for (uint8_t i = 0; i < NUM_RGB_LEDS; i ++)
-			{
-				rgb[i].color.r = 0;
-				rgb[i].color.g = 0;
-				rgb[i].color.b = 0;
-			}
+			argb_led_t rgb[NUM_RGB_LEDS] = {0};
 			ws2812b_SendRGB(rgb, NUM_RGB_LEDS);
 		}
 		
@@ -136,7 +124,12 @@ void LedEffect_Init(dev_config_t * p_dev_config)
 
 void ArgbLed_Process(dev_config_t * p_dev_config, uint8_t * serial_num, uint8_t sn_length, int32_t current_ticks)
 {
-	if (!ws2812b_IsReady()) return;
+    SH_ProcessEndpData();
+    if (p_dev_config->rgb_count > NUM_RGB_LEDS) return;
+    if (p_dev_config->rgb_effect == WS2812B_SIMHUB) {
+        SH_Process(p_dev_config->rgb_count, serial_num, sn_length, (uint32_t)current_ticks);
+    }
+    if (!ws2812b_IsReady()) return;
 	
 	if (first_start) {
 		LedEffect_Init(p_dev_config);
@@ -147,7 +140,7 @@ void ArgbLed_Process(dev_config_t * p_dev_config, uint8_t * serial_num, uint8_t 
 	
 	if (p_dev_config->rgb_effect == WS2812B_SIMHUB) 
 	{
-		need_update = SH_Process(p_dev_config, serial_num, sn_length);
+		need_update = SH_ApplyFrame(p_dev_config->rgb_leds, p_dev_config->rgb_count);
 	}
 	else
 	{
@@ -182,22 +175,13 @@ void ArgbLed_Process(dev_config_t * p_dev_config, uint8_t * serial_num, uint8_t 
 					but_state = !but_state;
 				}
 				
-				if (p_dev_config->rgb_leds[i].is_disabled != but_state)
-				{
-					need_update = 1;
-				}
-				
-				if (!but_state)
-				{
-					p_dev_config->rgb_leds[i].is_disabled = 1;
-				}
-				else
-				{
-					p_dev_config->rgb_leds[i].is_disabled = 0;
-				}
+                uint8_t disabled = !but_state;
+                if (p_dev_config->rgb_leds[i].is_disabled != disabled) {
+                    p_dev_config->rgb_leds[i].is_disabled = disabled;
+                    need_update = 1;
+                }
 			}
 		}
-		//need_update = 1;
 	}
 	
 	
@@ -278,14 +262,13 @@ void SetEffect(argb_led_t *leds, unsigned count, uint8_t effect)
 		
 		case WS2812B_FLOW:
 		{
-			//if (count >= 2) {
+			if (count < 2) break;
 				rgb_t temp = leds[count - 1].color;
 				for (int16_t i = count - 2; i >= 0; i--)
 				{
 					leds[i+1].color = leds[i].color;
 				}
 				leds[0].color = temp;
-			//}
 		}
 		break;
 		

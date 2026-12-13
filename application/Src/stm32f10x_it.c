@@ -240,7 +240,7 @@ void TIM2_IRQHandler(void)
 					}
 			}
 			// send joystick report
-			USB_CUSTOM_HID_SendReport(1, report_buf, pos);
+			if (USB_CUSTOM_HID_SendReport(1, report_buf, pos) == 0) ButtonsReportSent();
 		
 			// fill params report buffer
 			if (configurator_millis > millis)
@@ -289,18 +289,16 @@ void TIM2_IRQHandler(void)
 			uart_message_code++;
 		}
 
-		// digital inputs polling
-		if (Ticks - buttons_ticks >= dev_config.button_polling_interval_ticks)
-		{
-			buttons_ticks = Ticks;
-			ButtonsReadPhysical(&dev_config, raw_buttons_data);
-		}
-		if (Ticks - encoder_ticks >= dev_config.encoder_polling_interval_ticks)
-		{
-			encoder_ticks = Ticks;
-			EncoderProcess(logical_buttons_state, &dev_config);
-		}
-		
+        // Share the scan when both timers expire on the same tick.
+        uint8_t buttonsDue = Ticks - buttons_ticks >= dev_config.button_polling_interval_ticks;
+        uint8_t encodersDue = Ticks - encoder_ticks >= dev_config.encoder_polling_interval_ticks;
+        if (buttonsDue || encodersDue) ButtonsReadPhysical(&dev_config, !buttonsDue);
+        if (buttonsDue) buttons_ticks = Ticks;
+        if (encodersDue) {
+            encoder_ticks = Ticks;
+            EncoderProcess(&dev_config, (uint32_t)millis);
+        }
+
 		// Internal ADC conversion
 		if (Ticks - adc_ticks >= ADC_PERIOD_TICKS)
 		{		

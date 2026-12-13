@@ -23,6 +23,7 @@
   */
 
 #include "config.h"
+#include <string.h>
 
 
 app_config_t app_config;
@@ -38,8 +39,7 @@ uint8_t DevConfigCheck (dev_config_t * p_dev_config)
 
 void DevConfigSet (dev_config_t * p_dev_config)
 {
-	uint32_t data_addr = (uint32_t) p_dev_config;
-	uint32_t prog_addr;
+	uintptr_t prog_addr;
 	
 	if (DevConfigCheck(p_dev_config) != 0)
 		return;
@@ -52,29 +52,25 @@ void DevConfigSet (dev_config_t * p_dev_config)
 		FLASH_ErasePage(prog_addr + i * FLASH_PAGE_SIZE);
 	}
 	
-	for (int i=0; i<sizeof(dev_config_t); i+=4)
-	{
-		FLASH_ProgramWord(prog_addr+i, *(uint32_t *)(data_addr + i)); 
-
-	}
+    // Pad the partial final flash word without reading beyond the configuration.
+    for (unsigned i = 0; i < sizeof(*p_dev_config); i += 4) {
+        uint32_t word = UINT32_MAX;
+        unsigned remaining = sizeof(*p_dev_config) - i;
+        memcpy(&word, (const uint8_t *)p_dev_config + i, remaining < 4 ? remaining : 4);
+        FLASH_ProgramWord(prog_addr + i, word);
+    }
 	FLASH_Lock();
 }
 
 void DevConfigGet (dev_config_t * p_dev_config)
 {
-	uint32_t read_addr;
-	uint32_t data_addr = (uint32_t) p_dev_config;
-	
-	if (p_dev_config == NULL)
-		return;
-	
-	//read_addr = FLASH_BASE + (*(uint16_t *)FLASHSIZE_BASE - 1)*1024;		// last page
-	read_addr = CONFIG_ADDR;
-	for (int i=0; i<sizeof(dev_config_t); i+=4)
-	{
-		*(uint32_t *)(data_addr + i) = *(uint32_t *) (read_addr+i);
-	}
-	
+    if (!p_dev_config) return;
+    memcpy(p_dev_config, (const void *)CONFIG_ADDR, sizeof(*p_dev_config));
+
+    // 1.7.3 uses the same binary layout. Upgrade only the in-memory copy
+    // so booting new firmware does not erase the user's flash settings.
+    if ((p_dev_config->firmware_version & 0xfff0) == 0x1730)
+        p_dev_config->firmware_version = FIRMWARE_VERSION;
 }
 
 void AppConfigInit (dev_config_t * p_dev_config)

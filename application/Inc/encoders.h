@@ -15,7 +15,8 @@
 
 extern encoder_state_t encoders_state[MAX_ENCODERS_NUM];
 
-void EncoderProcess (logical_buttons_state_t * button_state_buf, dev_config_t * p_dev_config);
+void EncoderProcess(const dev_config_t *cfg, uint32_t now);
+void EncoderPulses(const dev_config_t *cfg, uint32_t report, uint32_t now);
 void EncodersInit (dev_config_t * p_dev_config);
 
 #endif 	/* __BUTTONS_H__ */

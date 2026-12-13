@@ -68,14 +68,16 @@ int main(void)
 	}
 	AppConfigInit(&dev_config);
 	
-USB_HW_Init();
+	SH_Init();
+	USB_HW_Init();
 	// wait for USB initialization
 	Delay_ms(1000);	
 	
 	IO_Init(&dev_config);
 	 
-	EncodersInit(&dev_config);	// add rgb timer check. what?
-	ShiftRegistersInit(&dev_config);
+    ShiftRegistersInit(&dev_config);
+    ButtonsInit(&dev_config);
+    EncodersInit(&dev_config);
 	RadioButtons_Init(&dev_config);
 	SequentialButtons_Init(&dev_config);
 	
@@ -86,11 +88,6 @@ USB_HW_Init();
 	
 	uint8_t serial_num[24];
 	SerialNum((uint8_t*)serial_num, 24);
-	
-	// ring buffer for cdc
-	uint8_t buf[MAX_RING_BIF_SIZE];
-	ring_buf_t *rb = RB_GetPtr();
-	RB_Init(rb, buf, MAX_RING_BIF_SIZE);
 	
   while (1)
   {

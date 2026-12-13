@@ -45,6 +45,7 @@
 #include "usb_desc.h"
 #include "usb_pwr.h"
 #include "usb_cdc_conf.h"
+#include "usb_endp.h"
 
 
 /* Private typedef -----------------------------------------------------------*/ 
@@ -235,7 +236,8 @@ void CustomHID_Reset(void)
   SetEPType(CDC_DATA_OUT_ENDP_NUM, EP_BULK);
   SetEPRxAddr(CDC_DATA_OUT_ENDP_NUM, CDC_DATA_OUT_ENDP_BUF_ADR);
   SetEPRxCount(CDC_DATA_OUT_ENDP_NUM, CDC_DATA_SIZE);
-  SetEPRxStatus(CDC_DATA_OUT_ENDP_NUM, EP_RX_VALID);
+  SetEPRxStatus(CDC_DATA_OUT_ENDP_NUM, EP_RX_NAK);
+  SH_ResetEndpoint();
   SetEPTxStatus(CDC_DATA_OUT_ENDP_NUM, EP_TX_DIS);
 	
 	/* Initialize Endpoint 5 */

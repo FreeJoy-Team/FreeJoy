@@ -49,6 +49,8 @@ C_SOURCES =  \
 ../application/Src/spi.c \
 ../application/Src/i2c.c \
 ../application/Src/stm32f10x_it.c \
+../application/Src/uart.c \
+../Drivers/STM32F10x_StdPeriph_Driver/src/stm32f10x_usart.c \
 ../application/Src/usb_desc.c \
 ../application/Src/usb_endp.c \
 ../application/Src/usb_hw.c \

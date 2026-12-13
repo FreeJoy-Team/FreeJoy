@@ -562,7 +562,7 @@
             <File>
               <FileName>uart.c</FileName>
               <FileType>1</FileType>
-              <FilePath>C:\Users\123\Desktop\rgb pedal\application\Src\uart.c</FilePath>
+              <FilePath>..\application\Src\uart.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -751,7 +751,7 @@
             <File>
               <FileName>stm32f10x_usart.c</FileName>
               <FileType>1</FileType>
-              <FilePath>C:\Users\123\Desktop\rgb pedal\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_usart.c</FilePath>
+              <FilePath>..\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_usart.c</FilePath>
             </File>
             <File>
               <FileName>stm32f10x_conf.h</FileName>
@@ -1432,7 +1432,7 @@
             <File>
               <FileName>uart.c</FileName>
               <FileType>1</FileType>
-              <FilePath>C:\Users\123\Desktop\rgb pedal\application\Src\uart.c</FilePath>
+              <FilePath>..\application\Src\uart.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -2011,7 +2011,7 @@
             <File>
               <FileName>stm32f10x_usart.c</FileName>
               <FileType>1</FileType>
-              <FilePath>C:\Users\123\Desktop\rgb pedal\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_usart.c</FilePath>
+              <FilePath>..\Drivers\STM32F10x_StdPeriph_Driver\src\stm32f10x_usart.c</FilePath>
               <FileOption>
                 <CommonProperty>
                   <UseCPPCompiler>2</UseCPPCompiler>

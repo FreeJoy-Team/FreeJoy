@@ -69,8 +69,14 @@ __IO uint8_t EP3_PrevXferComplete = 1;
 __IO uint8_t EP4_PrevXferComplete = 1;
 __IO uint8_t EP5_PrevXferComplete = 1;
 
-static volatile uint8_t receive_buffer[CDC_DATA_SIZE];
-static volatile uint32_t receive_length = 0;
+static volatile uint8_t cdcPaused;
+static volatile uint8_t cdcReset;
+
+void SH_ResetEndpoint(void)
+{
+    // Called with EP4 NAKing OUT packets. The main loop owns parser state.
+    cdcReset = 1;
+}
 
 /* Private function prototypes -----------------------------------------------*/
 /* Private functions ---------------------------------------------------------*/
@@ -115,7 +121,7 @@ void EP2_OUT_Callback(void)
 		SetEPRxStatus(ENDP2, EP_RX_VALID);
 		return;
 	}
-	else 
+	else if (repotId == REPORT_ID_CONFIG_IN || repotId == REPORT_ID_CONFIG_OUT)
 	{
 		// 2 second delay for joy report
 		uint64_t delay = GetMillis() + 2000;
@@ -160,6 +166,7 @@ void EP2_OUT_Callback(void)
 		
 		case REPORT_ID_CONFIG_OUT:
 		{
+            if (hid_buf[1] > cfg_count) break;
 			if (hid_buf[1] == cfg_count && last_cfg_size > 0)
 			{
 				memcpy((uint8_t *) &(tmp_dev_config) + 62*(hid_buf[1]-1), &hid_buf[2], last_cfg_size);
@@ -254,17 +261,11 @@ void EP2_OUT_Callback(void)
 *******************************************************************************/
 void EP4_OUT_Callback(void)
 {
-	receive_length = USB_SIL_Read(CDC_DATA_OUT_ENDP_ADR, (uint8_t *)receive_buffer);
-	uint16_t free_size = MAX_RING_BIF_SIZE;
-	
-	if (receive_length > 0)
-	{
-		free_size = SH_ProcessIncomingData((uint8_t *)receive_buffer, receive_length);
-	}
-	if (free_size > SH_PACKET_SIZE)
-	{
-		SetEPRxValid(CDC_DATA_OUT_ENDP_NUM);
-	}
+    uint8_t packet[CDC_DATA_SIZE];
+    uint16_t length = USB_SIL_Read(CDC_DATA_OUT_ENDP_ADR, packet);
+    if (length && length <= sizeof(packet)) SH_ProcessIncomingData(packet, length);
+    cdcPaused = SH_BufferFreeSize() < CDC_DATA_SIZE;
+    if (!cdcPaused) SetEPRxValid(CDC_DATA_OUT_ENDP_NUM);
 }
 
 /*******************************************************************************
@@ -311,10 +312,17 @@ void EP5_IN_Callback(void)
 *******************************************************************************/
 void SH_ProcessEndpData(void)
 {
-	if (SH_BufferFreeSize() > SH_PACKET_SIZE)
-	{
-		SetEPRxValid(CDC_DATA_OUT_ENDP_NUM);
-	}
+    if (cdcReset) {
+        cdcReset = 0;
+        SH_Init();
+        cdcPaused = 1;
+    }
+    // While paused EP4 is NAKing OUT packets. Only rearm it once.
+    if (cdcPaused && SH_BufferFreeSize() >= CDC_DATA_SIZE)
+    {
+        cdcPaused = 0;
+        SetEPRxValid(CDC_DATA_OUT_ENDP_NUM);
+    }
 }
 
 /*******************************************************************************

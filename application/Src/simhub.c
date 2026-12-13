@@ -24,319 +24,131 @@
 	
 #include "simhub.h"
 #include "usb_endp.h"
-#include "periphery.h"
-#include <stdio.h>//<string.h>
+#include <string.h>
 
-volatile uint8_t sh_start_led = 0;
+// Single producer (EP4 ISR), single consumer (main). Each side owns one
+// 8-bit cursor. Reserve one byte so full and empty are always distinct.
+// All shared accesses are volatile, including the bytes before publication.
+static volatile uint8_t rx[256];
+static volatile uint8_t head, tail;
 
-//////////// Ring Buffer START
-ring_buf_t ring_buf;
+enum { SYNC, COMMAND, COLORS };
+static uint8_t state, prefix, lastHead, frameReady;
+static uint32_t lastProgress;
+static rgb_t pending[NUM_RGB_LEDS];
+#define SH_TIMEOUT_MS 400U
+#define SH_SCAN_BUDGET 64U
 
-void RB_Push(uint8_t symbol, ring_buf_t* buf)
+void SH_Init(void)
 {
-    buf->buffer[buf->idxIn++] = symbol;
-    if (buf->idxIn >= buf->size) buf->idxIn = 0;
+    head = tail = 0;
+    state = SYNC;
+    prefix = frameReady = lastHead = 0;
+    lastProgress = 0;
 }
 
-uint8_t RB_Pop(ring_buf_t *buf)
+uint8_t SH_BufferFreeSize(void)
 {
-    uint8_t retval = buf->buffer[buf->idxOut++];
-    if (buf->idxOut >= buf->size) buf->idxOut = 0;
-    return retval;
+    return (uint8_t)(tail - head - 1);
 }
 
-uint16_t RB_Size(ring_buf_t *buf)
+void SH_ProcessIncomingData(const uint8_t *data, uint8_t size)
 {
-    uint16_t retval = 0;
-    if (buf->idxIn < buf->idxOut) retval = buf->size + buf->idxIn - buf->idxOut;
-    else retval = buf->idxIn - buf->idxOut;
-    return retval;
+    uint8_t write = head;
+    if (size > SH_BufferFreeSize()) return; // never overwrite unread data
+    for (unsigned i = 0; i < size; ++i) rx[write++] = data[i];
+    head = write;
 }
 
-void RB_Clear(ring_buf_t* buf)
+static uint8_t peek(unsigned offset)
 {
-    buf->idxIn = 0;
-    buf->idxOut = 0;
+    return rx[(uint8_t)(tail + offset)];
 }
 
-uint16_t RB_MaxSize(ring_buf_t *b) { return b->size; }
-
-RB_ErrorStatus_t RB_Init(ring_buf_t *ring, uint8_t *buf, uint16_t size)
+static void resetParser(void)
 {
-    ring->size = size;
-    ring->buffer = buf;
-    RB_Clear( ring );
-
-    return ( ring->buffer ? RING_SUCCESS : RING_ERROR ) ;
+    state = SYNC;
+    prefix = 0;
 }
 
-ring_buf_t * RB_GetPtr()
+static int reply(const uint8_t *text, uint8_t length)
 {
-	return &ring_buf;
+    uint8_t line[26]; // longest reply is the 24-byte serial number
+    if (length > sizeof(line) - 2) return 1;
+    memcpy(line, text, length);
+    line[length++] = '\r';
+    line[length++] = '\n';
+    return CDC_Send_DATA(line, length) != 0;
 }
-//////////// Ring Buffer END
-	
 
-
-// TODO: in the current implementation, we are waiting for the next packet to be received
-// this freezes all other calculations and needs to be fixed!!
-// but it is not an easy task
-int16_t SH_Read(void)//////////////////////////////////////////
+static int respond(const char *cmd, const uint8_t *serial, uint8_t length, uint8_t count)
 {
-	
-	int mil = GetMillis();
-	ring_buf_t *rb = RB_GetPtr();
-	do
-	{
-		if (RB_Size(rb) > 0)
-		{
-			return RB_Pop(rb);
-		}
-		
-		SH_ProcessEndpData();
-	}
-	while (GetMillis() - mil < 400 || RB_Size(rb) > 0);
-	
-	return -1;
+    if (!memcmp(cmd, "proto", 5)) return reply((const uint8_t *)"SIMHUB_1.1", 10);
+    if (!memcmp(cmd, "snumb", 5) || !memcmp(cmd, "rnumb", 5)) return reply(serial, length);
+    if (!memcmp(cmd, "unloc", 5)) return reply((const uint8_t *)"Upload unlocked", 15);
+    if (memcmp(cmd, "ledsc", 5)) return -1; // unknown command
+    uint8_t digits[] = { '0' + count / 10, '0' + count % 10 };
+    return count < 10 ? reply(digits + 1, 1) : reply(digits, 2);
 }
 
-
-uint8_t SH_DataAvailable(void)
+// Inspect at most one command/frame per pass. Leave partial payloads in the
+// ring so a corrupt frame cannot swallow the beginning of the next one.
+void SH_Process(uint8_t count, const uint8_t *serial, uint8_t length, uint32_t now)
 {
-	ring_buf_t *rb = RB_GetPtr();
-	SH_ProcessEndpData();
-	return RB_Size(rb);
+    const uint8_t end = head;
+    if (end != lastHead) {
+        lastHead = end;
+        lastProgress = now;
+    }
+    if (state == SYNC) {
+        for (unsigned i = 0; tail != end && i < SH_SCAN_BUDGET; ++i) {
+            if (peek(0) == 0xff) {
+                if (prefix < 6) ++prefix;
+            } else if (prefix >= 3) { // accept existing 3..6 byte preambles
+                state = COMMAND;
+                break;
+            } else {
+                prefix = 0;
+            }
+            ++tail;
+        }
+    }
+    if (state == COMMAND && (uint8_t)(end - tail) >= 5) {
+        char cmd[5];
+        for (unsigned i = 0; i < sizeof(cmd); ++i) cmd[i] = peek(i);
+        if (!memcmp(cmd, "sleds", 5) && count <= NUM_RGB_LEDS) {
+            tail += 5;
+            state = COLORS;
+        } else {
+            int result = respond(cmd, serial, length, count);
+            if (result == 0 && now - lastProgress < SH_TIMEOUT_MS) return; // retry busy TX
+            if (result >= 0) tail += 5;
+            resetParser();
+            return;
+        }
+    }
+    const unsigned bytes = 3U * count;
+    if (state == COLORS && (uint8_t)(end - tail) >= bytes + 3) {
+        if (peek(bytes) == 0xff && peek(bytes + 1) == 0xfe && peek(bytes + 2) == 0xfd) {
+            for (unsigned i = 0; i < count; ++i) {
+                pending[i].r = peek(i * 3);
+                pending[i].g = peek(i * 3 + 1);
+                pending[i].b = peek(i * 3 + 2);
+            }
+            tail += bytes + 3;
+            frameReady = 1;
+        }
+        resetParser();
+    } else if (now - lastProgress >= SH_TIMEOUT_MS) {
+        resetParser(); // next pass scans any retained bytes for a fresh header
+    }
 }
 
-
-uint8_t SH_ProcessIncomingData(uint8_t *data, uint8_t size) 
+// Only the foreground calls this, and only while the LED DMA is idle.
+uint8_t SH_ApplyFrame(argb_led_t *leds, uint8_t count)
 {
-	ring_buf_t *rb = RB_GetPtr();
-	for (uint8_t i = 0; i < size; i++) {
-		RB_Push(data[i], rb);
-	}
-	
-	return RB_MaxSize(rb) - RB_Size(rb);
-}
-
-uint16_t SH_BufferFreeSize() 
-{
-	ring_buf_t *rb = RB_GetPtr();
-	return RB_MaxSize(rb) - RB_Size(rb);
-}
-
-
-
-
-// write char array
-void WriteLine(const char *str, uint8_t length) // add length check
-{
-	uint8_t data[length + 2];
-	data[length] = '\r';
-	data[length + 1] = '\n';
-	
-	for(uint8_t i = 0; i < length; i++)
-	{
-		data[i] = (uint8_t)str[i];
-	}
-	
-	CDC_Send_DATA ((uint8_t *)data, sizeof(data));
-}
-
-
-
-void reverse(char s[])
-{
-	 int i, j;
-	 char c;
-
-	 for (i = 0, j = strlen(s)-1; i<j; i++, j--) {
-			 c = s[i];
-			 s[i] = s[j];
-			 s[j] = c;
-	 }
-}
-
-void itoa(int n, char s[])
-{
-	 int i, sign;
-
-	 if ((sign = n) < 0)
-			 n = -n;
-	 i = 0;
-	 do {
-			 s[i++] = n % 10 + '0';
-	 } while ((n /= 10) > 0);
-	 if (sign < 0)
-			 s[i++] = '-';
-	 s[i] = '\0';
-	 reverse(s);
-}
- 
-
-
-/// <summary>
-/// Unlock upload protection.
-/// </summary>
-void unlockUpload() {
-	WriteLine("Upload unlocked", 15);
-}
-
-/// <summary>
-/// Sends leds count to the serial port.
-/// </summary>
-void getLedsCount(uint8_t ledCount) {
-	char ch[3] = {0};
-	itoa((int)ledCount, ch);/////////////////////////////////////////////// IntToUnicode?? usbhw.c
-	//sprintf(ch,"%ld", (long)ledCount);
-	WriteLine(ch, strlen(ch));
-	
-}
-
-/// <summary>
-/// Sends the protocol version.
-/// </summary>
-void getProtocolVersion() {
-	char ch[10] = "SIMHUB_1.1";
-	WriteLine(ch, sizeof(ch));
-}
-/// <summary>
-/// Sends the protocol version.
-/// </summary>
-void getSerialNumber(char * id, uint8_t length) {
-	WriteLine(id, length);
-}
-
-/// <summary>
-/// Sends the protocol version.
-/// </summary>
-void resetSerialNumber(char * id, uint8_t length) {
-	//ResetUniqueId();
-	WriteLine(id, length);
-}
-
-/// <summary>
-/// Read leds data from serial port.
-/// </summary>
-//volatile uint32_t nonv = 0; // debug
-uint8_t readLeds(argb_led_t* rgb, uint8_t ledCount, uint8_t rightToLeft) {
-	
-	uint8_t r, g, b;
-	for (uint8_t i = 0; i < ledCount; i++) {
-		r = (char)SH_Read();
-		g = (char)SH_Read();
-		b = (char)SH_Read();
-		if (rightToLeft) {
-			rgb[ledCount - 1 - i].color.r = r;
-			rgb[ledCount - 1 - i].color.g = g;
-			rgb[ledCount - 1 - i].color.b = b;
-		}
-		else {
-			rgb[i].color.r = r;
-			rgb[i].color.g = g;
-			rgb[i].color.b = b;
-		}
-	}
-
-	// 3 bytes end of message, it must be (0xFF)(0xFE)(0xFD) to be taken into account, it's a super simple way to be sure we reached the correct end.
-	uint8_t valid = 1;
-	
-	for (int i = 0; i < 3; i++) {
-		char c = (char)SH_Read();
-		valid = valid && (c == 0xFF - i);
-	}
-
-	if (valid) {
-		return 1;
-		//ws2812b_SendRGB(rgb, ledCount);
-	}
-//	} else { // debug
-//		nonv++;
-//	}
-	return 0;
-}
-
-
-
-
-static uint8_t messageend = 0;
-static char cmd[10]; // 5?
-static uint8_t index = 0;
-
-uint8_t SH_Process(dev_config_t * p_dev_config, uint8_t * serial_num, uint8_t sn_length)
-{
-	ring_buf_t *rb = RB_GetPtr();
-	uint8_t need_update = 0;
-	
-	if (SH_DataAvailable() > 0) {
-		
-		char c;
-		do
-		{
-			c = (char)SH_Read();
-			if (c == (char)0xFF) {
-				messageend++;
-			}
-			else {
-				if (messageend < 3 && c != (char)(0xff)) {
-					messageend = 0;
-				}
-				break;
-					//messageend = 0;
-			}
-		}
-		while (messageend < 6 || SH_DataAvailable() > 0 || c != (char)(0xff));
-
-		if (messageend >= 3 && c != (char)(0xff)) {
-			cmd[index++] = c;
-			//command += c;
-
-			while (index < 5) {
-				c = (char)SH_Read();
-				cmd[index++] = c;
-			}
-
-			// Get protocol version
-			// (0xFF)(0xFF)(0xFF)(0xFF)(0xFF)(0xFF)proto
-			if (strncmp(cmd, "proto", 5) == 0) {
-				getProtocolVersion();
-			}
-
-			// Get serial number
-			// (0xFF)(0xFF)(0xFF)(0xFF)(0xFF)(0xFF)snumb
-			if (strncmp(cmd, "snumb", 5) == 0) {
-				getSerialNumber((char* )serial_num, sn_length);
-			}
-
-			// Reset serial number
-			// (0xFF)(0xFF)(0xFF)(0xFF)(0xFF)(0xFF)snumb
-			if (strncmp(cmd, "rnumb", 5) == 0) {
-				resetSerialNumber((char* )serial_num, sn_length);
-			}
-
-			// Get leds count
-			// (0xFF)(0xFF)(0xFF)(0xFF)(0xFF)(0xFF)ledsc
-			if (strncmp(cmd, "ledsc", 5) == 0) {
-				getLedsCount(p_dev_config->rgb_count);
-			}
-
-			// Send leds data (in binary) terminated by (0xFF)(0xFE)(0xFD)
-			// (0xFF)(0xFF)(0xFF)(0xFF)(0xFF)(0xFF)sleds(RL1)(GL1)(BL1)(RL2)(GL2)(BL2) .... (0xFF)(0xFE)(0xFD)
-			else if (strncmp(cmd, "sleds", 5) == 0) {
-				need_update = readLeds(p_dev_config->rgb_leds, p_dev_config->rgb_count, 0);
-				//sh_start_led = 1;
-			}
-
-			// Unlock upload
-			// (0xFF)(0xFF)(0xFF)(0xFF)(0xFF)(0xFF)unloc
-			else if (strncmp(cmd, "unloc", 5) == 0) {
-				unlockUpload();
-			}
-
-			memset(cmd, 0, sizeof(cmd));
-			index = 0;
-			messageend = 0;
-		}
-	}
-	return need_update;
+    if (!frameReady || count > NUM_RGB_LEDS) return 0;
+    for (unsigned i = 0; i < count; ++i) leds[i].color = pending[i];
+    frameReady = 0;
+    return 1;
 }

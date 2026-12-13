@@ -33,7 +33,7 @@
 	* @param  axis_to_btn: Pointer to axis to button configuration
   * @retval Button state
   */
-uint8_t GetPressedFromAxis (uint8_t btn_num, axis_to_buttons_t * axis_to_btn, int32_t tmp)
+uint8_t GetPressedFromAxis (uint8_t btn_num, axis_to_buttons_t * axis_to_btn, uint32_t tmp)
 {
 	uint8_t ret = 0;
 	if (btn_num == 0 && 
@@ -140,9 +140,10 @@ void AxisToButtonsGet (uint8_t * raw_button_data_buf, dev_config_t * p_dev_confi
 
 					if (raw_button_data_buf[*pos] == 1)
 					{
-						uint8_t size = p_dev_config->axes_to_buttons[i].buttons_cnt - j;
-						memset(&raw_button_data_buf[(*pos) +1], 0, size);
-						*pos += size;
+                        unsigned size = p_dev_config->axes_to_buttons[i].buttons_cnt - j;
+                        if (size > (unsigned)MAX_BUTTONS_NUM - *pos) size = MAX_BUTTONS_NUM - *pos;
+                        memset(&raw_button_data_buf[*pos + 1], 0, size - 1);
+                        *pos += size;
 						break;
 					}
 					(*pos)++;

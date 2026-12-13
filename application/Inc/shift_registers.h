@@ -16,7 +16,8 @@
 #define CD4021_TICK_DELAY			6
 
 void ShiftRegistersInit(dev_config_t * p_dev_config);
-void ShiftRegistersGet (uint8_t * raw_button_data_buf, dev_config_t * p_dev_config, uint8_t * pos);
+uint8_t ShiftRegisterCount(unsigned i);
+void ShiftRegistersGet(uint8_t *raw, uint8_t *pos, uint8_t mask);
 
 #endif 	/* __SHIFT_REGISTERS_H__ */
 
