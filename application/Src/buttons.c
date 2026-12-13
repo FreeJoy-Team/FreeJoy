@@ -794,7 +794,7 @@ void ButtonsReadPhysical(dev_config_t *cfg, uint8_t encoderOnly)
     }
 }
 
-// Called from TIM2 only when EP1 accepted a fresh report.
+// Called from the USB interrupt only when EP1 accepted a fresh report.
 void ButtonsReportSent(void)
 {
     if (!button_mutex) ++reportsSent;

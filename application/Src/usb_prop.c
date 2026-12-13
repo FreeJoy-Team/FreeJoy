@@ -168,6 +168,7 @@ void CustomHID_init(void)
   ID*/	
   Get_SerialNum();
 	Get_ProductStr();
+	String_Descriptor[2].Descriptor_Size = Composite_StringProduct[0];
 	Get_VidPid();
 	JoystickHID_Report_Descriptor.Descriptor_Size = Get_ReportDesc();
     
@@ -211,10 +212,8 @@ void CustomHID_Reset(void)
   /* Initialize Endpoint 1 */
   SetEPType(ENDP1, EP_INTERRUPT);
   SetEPTxAddr(ENDP1, ENDP1_TXADDR);
-  SetEPRxAddr(ENDP1, ENDP1_RXADDR);
   SetEPTxCount(ENDP1, 0);
-  SetEPRxCount(ENDP1, 64);
-  SetEPRxStatus(ENDP1, EP_RX_VALID);
+  SetEPRxStatus(ENDP1, EP_RX_DIS);
   SetEPTxStatus(ENDP1, EP_TX_NAK);
 	
 	/* Initialize Endpoint 2 */
@@ -251,7 +250,7 @@ void CustomHID_Reset(void)
   bDeviceState = ATTACHED;
 	
 	EP1_PrevXferComplete = 1;
-	EP2_PrevXferComplete = 1;
+	HID_ResetEndpoint();
 	EP3_PrevXferComplete = 1;
 	EP4_PrevXferComplete = 1;
 	EP5_PrevXferComplete = 1;

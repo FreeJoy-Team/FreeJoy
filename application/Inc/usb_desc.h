@@ -62,8 +62,8 @@
 #define JoystickHID_SIZ_REPORT_DESC             86
 #define CustomHID_SIZ_REPORT_DESC              	106
 #define Composite_SIZ_STRING_LANGID             4
-#define Composite_SIZ_STRING_VENDOR             38
-#define Composite_SIZ_STRING_PRODUCT            52
+#define Composite_SIZ_STRING_VENDOR             16
+#define Composite_SIZ_STRING_PRODUCT            54   /* header + 26 UTF-16 code units */
 #define Composite_SIZ_STRING_SERIAL             26
 
 #define STANDARD_ENDPOINT_DESC_SIZE             0x09

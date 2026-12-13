@@ -5,4 +5,6 @@ CFLAGS ?= -O2 -g
 check:
 	$(CC) -std=c11 -Wall -Wextra $(CFLAGS) -include mock.h -I../../application/Inc $(SOURCES) -o test-freejoy
 	./test-freejoy
+	$(CC) -std=c11 -Wall -Wextra $(CFLAGS) -I../../application/Inc -I../../Drivers/STM32_USB-FS-Device_Driver/inc test_usb.c -o test-usb
+	./test-usb
 .PHONY: check

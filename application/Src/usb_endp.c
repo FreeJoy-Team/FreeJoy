@@ -82,15 +82,24 @@ void SH_ResetEndpoint(void)
 /* Private functions ---------------------------------------------------------*/
 
 /*******************************************************************************
-* Function Name  : EP1_OUT_Callback.
-* Description    : EP1 OUT Callback Routine.
-* Input          : None.
-* Output         : None.
-* Return         : None.
+* Keep one control reply behind an in-flight telemetry report. EP2 OUT
+* stays NAK until this reply has entered the IN endpoint.
 *******************************************************************************/
-void EP1_OUT_Callback(void)
+static uint8_t pendingReply[64];
+static uint8_t pendingLength;
+
+void HID_ResetEndpoint(void)
 {
-	SetEPRxStatus(ENDP1, EP_RX_VALID);
+    EP2_PrevXferComplete = 1;
+    pendingLength = 0;
+}
+
+static void SendConfigReply(uint8_t *data, uint8_t length)
+{
+    if (USB_CUSTOM_HID_SendReport(2, data, length) != 0) {
+        memcpy(pendingReply, data, length);
+        pendingLength = length;
+    }
 }
 
 /*******************************************************************************
@@ -108,20 +117,23 @@ void EP2_OUT_Callback(void)
 	uint8_t config_out_cnt;
 	uint8_t tmp_buf[64];
 	uint8_t hid_buf[64];
-	uint8_t repotId;
-
-	/* Read received data (2 bytes) */
-  USB_SIL_Read(EP2_OUT, hid_buf);
-	
-	repotId = hid_buf[0];
-	
-	if (repotId == REPORT_ID_PARAM)
+	uint16_t size = USB_SIL_Read(EP2_OUT, hid_buf);
+	if (!size) {
+		SetEPRxValid(ENDP2);
+		return;
+	}
+	uint8_t reportId = hid_buf[0];
+	if (reportId == REPORT_ID_PARAM)
 	{
 		configurator_millis = GetMillis() + 30000;
 		SetEPRxStatus(ENDP2, EP_RX_VALID);
 		return;
 	}
-	else if (repotId == REPORT_ID_CONFIG_IN || repotId == REPORT_ID_CONFIG_OUT)
+	if (size < 2 || (reportId == REPORT_ID_CONFIG_OUT && size != sizeof(hid_buf))) {
+		SetEPRxValid(ENDP2);
+		return;
+	}
+	if (reportId == REPORT_ID_CONFIG_IN || reportId == REPORT_ID_CONFIG_OUT)
 	{
 		// 2 second delay for joy report
 		uint64_t delay = GetMillis() + 2000;
@@ -136,7 +148,7 @@ void EP2_OUT_Callback(void)
 		cfg_count++;
 	}
 	
-	switch (repotId)
+	switch (reportId)
 	{
 		case REPORT_ID_CONFIG_IN:
 		{
@@ -159,7 +171,7 @@ void EP2_OUT_Callback(void)
 					memcpy(&tmp_buf[2], (uint8_t *) &(tmp_dev_config) + 62*(config_in_cnt-1), 62);
 				}
 				
-				USB_CUSTOM_HID_SendReport(2, (uint8_t *)&(tmp_buf), 64);							
+				SendConfigReply(tmp_buf, 64);
 			}
 		}
 		break;
@@ -184,7 +196,7 @@ void EP2_OUT_Callback(void)
 				tmp_buf[0] = REPORT_ID_CONFIG_OUT;
 				tmp_buf[1] = config_out_cnt;
 				
-				USB_CUSTOM_HID_SendReport(2, tmp_buf, 2);
+				SendConfigReply(tmp_buf, 2);
 			}
 			else // last packet received
 			{
@@ -195,7 +207,7 @@ void EP2_OUT_Callback(void)
 					uint8_t tmp_buf[2];
 					tmp_buf[0] = REPORT_ID_CONFIG_OUT;
 					tmp_buf[1] = 0xFE;
-					USB_CUSTOM_HID_SendReport(2, tmp_buf, 2);
+					SendConfigReply(tmp_buf, 2);
 					
 					// blink LED if firmware version doesnt match
 					GPIO_InitTypeDef GPIO_InitStructure;
@@ -229,7 +241,7 @@ void EP2_OUT_Callback(void)
 		{
 			const char tmp_str[] = "bootloader run";
 
-			if (strcmp(tmp_str, (const char *) &hid_buf[1]) == 0)
+			if (size >= sizeof(tmp_str) && memcmp(tmp_str, &hid_buf[1], sizeof(tmp_str) - 1) == 0)
 			{
 				bootloader = 1;
 			}
@@ -238,7 +250,8 @@ void EP2_OUT_Callback(void)
 
 		case REPORT_ID_LED:
 		{
-			memcpy(&external_led_data, &hid_buf[1], sizeof(external_led_data_t));
+			if (size > sizeof(external_led_data_t))
+				memcpy(&external_led_data, &hid_buf[1], sizeof(external_led_data_t));
 		}
 		break;
 
@@ -246,8 +259,7 @@ void EP2_OUT_Callback(void)
 			break;
 	}
 
-	memset(hid_buf, 0 ,64);
-  SetEPRxStatus(ENDP2, EP_RX_VALID);
+	if (!pendingLength) SetEPRxValid(ENDP2);
  
 }
 
@@ -290,6 +302,11 @@ void EP1_IN_Callback(void)
 void EP2_IN_Callback(void)
 {
   EP2_PrevXferComplete = 1;
+  if (pendingLength) {
+      USB_CUSTOM_HID_SendReport(2, pendingReply, pendingLength);
+      pendingLength = 0;
+      SetEPRxValid(ENDP2);
+  }
 }
 /*******************************************************************************
 * Function Name  : EP4_IN_Callback.
@@ -337,15 +354,15 @@ int8_t USB_CUSTOM_HID_SendReport(uint8_t EP_num, uint8_t * data, uint8_t length)
 	if ((EP_num == 1) && (EP1_PrevXferComplete) && (bDeviceState == CONFIGURED))
 	{
 			USB_SIL_Write(EP1_IN, data, length);
-			SetEPTxValid(ENDP1);
 			EP1_PrevXferComplete = 0;
+			SetEPTxValid(ENDP1);
 			return 0;
 	}
 	else if ((EP_num == 2) && (EP2_PrevXferComplete) && (bDeviceState == CONFIGURED))
 	{
 			USB_SIL_Write(EP2_IN, data, length);
-			SetEPTxValid(ENDP2);
 			EP2_PrevXferComplete = 0;
+			SetEPTxValid(ENDP2);
 			return 0;
 	}
 	return -1;

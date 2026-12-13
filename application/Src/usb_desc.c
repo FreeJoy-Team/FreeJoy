@@ -403,7 +403,7 @@ uint8_t Composite_StringVendor[Composite_SIZ_STRING_VENDOR] =
   {
     Composite_SIZ_STRING_VENDOR, /* Size of Vendor string */
     USB_STRING_DESCRIPTOR_TYPE,  /* bDescriptorType*/
-    /* Manufacturer: "STMicroelectronics" */
+    /* Manufacturer: "FreeJoy" */
     'F', 0, 'r', 0, 'e', 0, 'e', 0, 'J', 0, 'o', 0, 'y', 0
   };
 

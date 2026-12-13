@@ -61,6 +61,14 @@ __IO uint32_t remotewakeupon=0;
 /* Extern function prototypes ------------------------------------------------*/
 /* Private functions ---------------------------------------------------------*/
 
+/* This also runs inside the USB interrupt, where SysTick may be blocked. */
+uint8_t USB_WaitForReset(void)
+{
+  for (uint32_t i = 0; i < 4096; ++i)
+    if (_GetISTR() & ISTR_RESET) return 1;
+  return 0;
+}
+
 /**
   * Function Name  : PowerOn
   * Description    :
@@ -87,10 +95,8 @@ RESULT PowerOn(void)
   
   _SetCNTR(wInterrupt_Mask);
 
-  // TODO: "warning: bitwise comparison always evaluates to false" - seems it never works as expected. Maybe fix or change to NOP?
-  /* Wait until RESET flag = 1 (polling) */
-  while((_GetISTR()&ISTR_RESET) == 1);
-  
+  USB_WaitForReset();
+
   /*** Clear pending interrupts ***/
   SetISTR(0);
   
@@ -165,10 +171,11 @@ void Suspend(void)
   _SetCNTR(wCNTR);
   
   /*poll for RESET flag in ISTR*/
-  while((_GetISTR()&ISTR_RESET) == 0);
-  
-  /* clear RESET flag in ISTR */
-  _SetISTR((uint16_t)CLR_RESET);
+  if (USB_WaitForReset())
+  {
+    /* clear RESET flag in ISTR */
+    _SetISTR((uint16_t)CLR_RESET);
+  }
   
   /*restore Enpoints*/
   for (i=0;i<8;i++)

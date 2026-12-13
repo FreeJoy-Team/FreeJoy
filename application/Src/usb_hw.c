@@ -19,7 +19,7 @@ ErrorStatus HSEStartUpStatus;
 /* Extern variables ----------------------------------------------------------*/
 /* Private function prototypes -----------------------------------------------*/
 static void IntToUnicode (uint32_t value , uint8_t *pbuf , uint8_t len);
-static void AsciiToUnicode (uint8_t * pbuf_in , uint8_t *pbuf_out , uint8_t len);
+static void AsciiToUnicode(const uint8_t * pbuf_in , uint8_t *pbuf_out , uint8_t len);
 /* Private functions ---------------------------------------------------------*/
 
 /*******************************************************************************
@@ -167,7 +167,9 @@ void USB_Interrupts_Config(void)
 #else
   /* Enable the USB interrupt */
   NVIC_InitStructure.NVIC_IRQChannel = USB_LP_CAN1_RX0_IRQn;
-  NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority = 1;
+  /* Same preemption group as TIM2. Neither can interrupt a PMA update,
+     and USB goes first when both interrupts are pending. */
+  NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority = 0;
   NVIC_InitStructure.NVIC_IRQChannelSubPriority = 0;
   NVIC_InitStructure.NVIC_IRQChannelCmd = ENABLE;
   NVIC_Init(&NVIC_InitStructure);
@@ -241,7 +243,16 @@ void Get_ProductStr(void)
 	
 	DevConfigGet(&tmp);
 	
-  AsciiToUnicode((uint8_t *) &tmp.device_name[0], &Composite_StringProduct[2], sizeof(tmp.device_name));
+	// Keep the full name capacity, but advertise only the UTF-16 bytes in use.
+	uint8_t len = 0;
+	while (len < sizeof(tmp.device_name) && tmp.device_name[len]) ++len;
+	const uint8_t *name = (const uint8_t *)tmp.device_name;
+	if (!len) {
+		name = (const uint8_t *)"FreeJoy";
+		len = 7;
+	}
+	AsciiToUnicode(name, &Composite_StringProduct[2], len);
+	Composite_StringProduct[0] = 2 + 2 * len;
 }
 
 /*******************************************************************************
@@ -279,7 +290,7 @@ static void IntToUnicode (uint32_t value , uint8_t *pbuf , uint8_t len)
 * Output         : None.
 * Return         : None.
 *******************************************************************************/
-static void AsciiToUnicode (uint8_t * pbuf_in , uint8_t *pbuf_out , uint8_t len)
+static void AsciiToUnicode(const uint8_t * pbuf_in , uint8_t *pbuf_out , uint8_t len)
 {
   uint8_t idx = 0;
   

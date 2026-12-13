@@ -967,7 +967,7 @@ uint8_t In0_Process(void)
       pUser_Standard_Requests->User_SetDeviceAddress();
     }
     (*pProperty->Process_Status_IN)();
-    ControlState = STALLED;
+    ControlState = WAIT_SETUP;
   }
 
   else
@@ -1005,7 +1005,7 @@ uint8_t Out0_Process(void)
   else if (ControlState == WAIT_STATUS_OUT)
   {
     (*pProperty->Process_Status_OUT)();
-    ControlState = STALLED;
+    ControlState = WAIT_SETUP;
   }
 
 
@@ -1033,7 +1033,14 @@ uint8_t Post0_Process(void)
    
   SetEPRxCount(ENDP0, Device_Property.MaxPacketSize);
 
-  if (pInformation->ControlState == STALLED)
+  /* After a successful status handshake, arm EP0 for the next SETUP.
+     Reserve STALL for unsupported or malformed requests. */
+  if (pInformation->ControlState == WAIT_SETUP)
+  {
+    vSetEPRxStatus(EP_RX_VALID);
+    vSetEPTxStatus(EP_TX_NAK);
+  }
+  else if (pInformation->ControlState == STALLED)
   {
     vSetEPRxStatus(EP_RX_STALL);
     vSetEPTxStatus(EP_TX_STALL);

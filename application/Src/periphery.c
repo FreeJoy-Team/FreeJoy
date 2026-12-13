@@ -321,10 +321,10 @@ void IO_Init (dev_config_t * p_dev_config)
 
 	// Remapping
 	RCC_APB2PeriphClockCmd(RCC_APB2Periph_AFIO, ENABLE);
-	GPIO_PinRemapConfig(GPIO_Remap_SWJ_NoJTRST, ENABLE);
-	GPIO_PinRemapConfig(GPIO_Remap_SWJ_JTAGDisable, ENABLE);
-	GPIO_PinRemapConfig(GPIO_PartialRemap_TIM3, ENABLE);
-	
+	// SWJ_CFG is write-only. Preserve SWD when remapping TIM3.
+	AFIO->MAPR = (AFIO->MAPR & ~(AFIO_MAPR_SWJ_CFG | AFIO_MAPR_TIM3_REMAP))
+		| AFIO_MAPR_SWJ_CFG_JTAGDISABLE | AFIO_MAPR_TIM3_REMAP_PARTIALREMAP;
+
   // GPIO Ports Clock Enable
   RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA,ENABLE);
   RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB,ENABLE);
@@ -348,8 +348,9 @@ void IO_Init (dev_config_t * p_dev_config)
 	
 	// Reset GPIO
 	GPIOA->CRL=0x44444444;
-	GPIOA->CRH=0x44444444;
-	GPIOA->ODR=0x0;
+	// Leave PA11..PA14 (USB and SWD) untouched.
+	GPIOA->CRH = (GPIOA->CRH & 0x0FFFF000u) | 0x40000444u;
+	GPIOA->ODR &= 0x7800u;
 	GPIOB->CRL=0x44444444;
 	GPIOB->CRH=0x44444444;
 	GPIOB->ODR=0x0;

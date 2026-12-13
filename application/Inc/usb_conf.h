@@ -59,32 +59,19 @@
 /* buffer table base address */
 #define BTABLE_ADDRESS      (0x00)
 
-/* EP0  */
-/* rx/tx buffer base address */
-#define ENDP0_RXADDR        (0x18)
-#define ENDP0_TXADDR        (0x58)
-
-/* EP1  */
-/* tx buffer base address */
-#define ENDP1_TXADDR        (0x118)
-#define ENDP1_RXADDR        (0x11C)
-
-/* EP2  */
-/* tx buffer base address */
-#define ENDP2_TXADDR        (0x98)
-#define ENDP2_RXADDR        (0xD8)
-
-/* EP3  */
-/* tx buffer base address */
-#define ENDP3_TXADDR        (0x15C)
-
-/* EP4  */
-/* rx buffer base address */
-#define ENDP4_RXADDR        (0x16C)
-
-/* EP5  */
-/* tx buffer base address */
-#define ENDP5_TXADDR        (0x1AC)
+/* Each endpoint owns an 8-byte BTABLE entry, including unused directions.
+ * PMA addresses are byte offsets, independent of CPU address spacing. */
+#define ENDP0_RXADDR        (BTABLE_ADDRESS + EP_NUM * 8)
+#define ENDP0_TXADDR        (ENDP0_RXADDR + 64)
+#define ENDP1_TXADDR        (ENDP0_TXADDR + 64)  /* joystick, IN only */
+#define ENDP2_TXADDR        (ENDP1_TXADDR + 64)
+#define ENDP2_RXADDR        (ENDP2_TXADDR + 64)
+#define ENDP3_TXADDR        (ENDP2_RXADDR + 64)  /* CDC notification */
+#define ENDP4_RXADDR        (ENDP3_TXADDR + 8)
+#define ENDP5_TXADDR        (ENDP4_RXADDR + 64)
+#if ENDP5_TXADDR + 64 > 512
+#error USB packet memory exhausted
+#endif
 
 /*-------------------------------------------------------------*/
 /* -------------------   ISTR events  -------------------------*/
@@ -106,7 +93,7 @@
 #define  EP6_IN_Callback   NOP_Process
 #define  EP7_IN_Callback   NOP_Process
 
-//#define  EP1_OUT_Callback   NOP_Process
+#define  EP1_OUT_Callback   NOP_Process
 //#define  EP2_OUT_Callback   NOP_Process
 #define  EP3_OUT_Callback   NOP_Process
 //#define  EP4_OUT_Callback   NOP_Process

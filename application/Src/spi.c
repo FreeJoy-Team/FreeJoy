@@ -35,7 +35,7 @@ void SPI_Start(void)
 	
 	RCC_APB2PeriphClockCmd(RCC_APB2Periph_SPI1,ENABLE);	
 	
-	GPIO_PinRemapConfig(GPIO_Remap_SPI1, ENABLE);
+	AFIO->MAPR = (AFIO->MAPR & ~AFIO_MAPR_SWJ_CFG) | AFIO_MAPR_SWJ_CFG_JTAGDISABLE | AFIO_MAPR_SPI1_REMAP;
 	// SPI1 configuration
   SPI_InitStructure.SPI_Direction = SPI_Direction_1Line_Tx;
   SPI_InitStructure.SPI_Mode = SPI_Mode_Master;

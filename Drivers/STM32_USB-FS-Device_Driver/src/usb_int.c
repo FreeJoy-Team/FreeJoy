@@ -73,11 +73,12 @@ extern void (*pEpInt_OUT[7])(void);   /*  Handles OUT interrupts   */
 void CTR_LP(void)
 {
   __IO uint16_t wEPVal = 0;
-  /* stay in loop while pending interrupts */
-  while (((wIstr = _GetISTR()) & ISTR_CTR) != 0)
+  uint8_t index;
+  /* Scan all endpoints in bounded order instead of relying on ISTR_EP_ID. */
+  for (index = 0; index < EP_NUM; ++index)
   {
-    /* extract highest priority endpoint number */
-    EPindex = (uint8_t)(wIstr & ISTR_EP_ID);
+    EPindex = index;
+    if (!(_GetENDPOINT(EPindex) & (EP_CTR_RX | EP_CTR_TX))) continue;
     if (EPindex == 0)
     {
       /* Decode and service control endpoint interrupt */
@@ -93,52 +94,27 @@ void CTR_LP(void)
 
 	    _SetEPRxTxStatus(ENDP0,EP_RX_NAK,EP_TX_NAK);
 
-      /* DIR bit = origin of the interrupt */
-
-      if ((wIstr & ISTR_DIR) == 0)
+      /* A delayed interrupt can cover both the last IN and status OUT.
+       * Snapshot the flags after NAK. Never apply an old IN completion
+       * to a new SETUP, including when DIR changed since reading ISTR. */
+      wEPVal = _GetENDPOINT(ENDP0);
+      if (wEPVal & EP_CTR_TX)
       {
-        /* DIR = 0 */
-
-        /* DIR = 0      => IN  int */
-        /* DIR = 0 implies that (EP_CTR_TX = 1) always  */
-
         _ClearEP_CTR_TX(ENDP0);
-        In0_Process();
-
-           /* before terminate set Tx & Rx status */
-
-            _SetEPRxTxStatus(ENDP0,SaveRState,SaveTState);
-		  return;
+        if (!(wEPVal & EP_CTR_RX) || !(wEPVal & EP_SETUP) ||
+            pInformation->ControlState == WAIT_STATUS_IN)
+          In0_Process();
       }
-      else
+      if (wEPVal & EP_CTR_RX)
       {
-        /* DIR = 1 */
-
-        /* DIR = 1 & CTR_RX       => SETUP or OUT int */
-        /* DIR = 1 & (CTR_TX | CTR_RX) => 2 int pending */
-
-        wEPVal = _GetENDPOINT(ENDP0);
-        
-        if ((wEPVal &EP_SETUP) != 0)
-        {
-          _ClearEP_CTR_RX(ENDP0); /* SETUP bit kept frozen while CTR_RX = 1 */
+        _ClearEP_CTR_RX(ENDP0);
+        if (wEPVal & EP_SETUP)
           Setup0_Process();
-          /* before terminate set Tx & Rx status */
-
-		      _SetEPRxTxStatus(ENDP0,SaveRState,SaveTState);
-          return;
-        }
-
-        else if ((wEPVal & EP_CTR_RX) != 0)
-        {
-          _ClearEP_CTR_RX(ENDP0);
+        else
           Out0_Process();
-          /* before terminate set Tx & Rx status */
-     
-		     _SetEPRxTxStatus(ENDP0,SaveRState,SaveTState);
-          return;
-        }
       }
+      _SetEPRxTxStatus(ENDP0, SaveRState, SaveTState);
+      continue;
     }/* if(EPindex == 0) */
     else
     {
@@ -167,7 +143,7 @@ void CTR_LP(void)
 
     }/* if(EPindex == 0) else */
 
-  }/* while(...) */
+  }
 }
 
 /**

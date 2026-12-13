@@ -189,10 +189,103 @@ void SysTick_Handler(void)
 /******************************************************************************/
 
 
+// Ensure params_report_t never overlaps the FJHW + CPUID trailer at bytes 56..63.
+typedef char params_report_trailer_check[(sizeof(params_report_t) <= 62 + 54) ? 1 : -1];
+
+// Only touch the HID endpoints from the USB IRQ. Synchronize IN transfers
+// to the bus frame instead of racing host transfers from the timer ISR.
+void HID_OnStartOfFrame(void)
+{
+	static uint8_t sof_period_cnt = 0;
+	uint8_t report_buf[64];
+	uint8_t pos = 0;
+	uint8_t period;
+	if (!millis) return; // TIM2 starts once GPIO and sensors are ready.
+	if ((int32_t)(millis - joy_millis) < 0)
+	{
+		sof_period_cnt = 0;
+		return;
+	}
+	period = dev_config.exchange_period_ms;
+	if (period < 1) period = 1;
+	if (++sof_period_cnt >= period)
+	{
+		app_config_t tmp_app_config;
+		sof_period_cnt = 0;
+		AppConfigGet(&tmp_app_config);
+		joy_millis = millis;
+
+		// getting fresh data to joystick report buffer
+		ButtonsGet(joy_report.button_data,
+							 params_report.log_button_data,
+							 params_report.phy_button_data,
+							 &params_report.shift_button_data);
+		AnalogGet(joy_report.axis_data, NULL, params_report.raw_axis_data);
+		POVsGet(joy_report.pov_data);
+
+		// fill joystick report buffer
+		report_buf[pos++] = REPORT_ID_JOY;
+		if (tmp_app_config.buttons_cnt > 0)
+		{
+			memcpy(&report_buf[pos], joy_report.button_data, MAX_BUTTONS_NUM/8);
+			pos += (tmp_app_config.buttons_cnt - 1)/8 + 1;
+		}
+		for (uint8_t i=0; i<MAX_AXIS_NUM; i++)
+		{
+				if (tmp_app_config.axis & (1<<i))
+				{
+					report_buf[pos++] = (uint8_t) (joy_report.axis_data[i] & 0xFF);
+					report_buf[pos++] = (uint8_t) (joy_report.axis_data[i] >> 8);
+				}
+		}
+		for (uint8_t i=0; i<MAX_POVS_NUM; i++)
+		{
+				if (tmp_app_config.pov & (1<<i))
+				{
+					report_buf[pos++] = joy_report.pov_data[i];
+				}
+		}
+		// Match the dummy button in the descriptor for an empty config.
+		if (pos == 1) report_buf[pos++] = 0;
+		// send joystick report
+		if (USB_CUSTOM_HID_SendReport(1, report_buf, pos) == 0) ButtonsReportSent();
+
+		// fill params report buffer
+		if (configurator_millis > millis)
+		{
+			static uint8_t report = 0;
+			report_buf[0] = REPORT_ID_PARAM;
+			params_report.firmware_version = FIRMWARE_VERSION;
+			memcpy(params_report.axis_data, joy_report.axis_data, sizeof(params_report.axis_data));
+
+			if (report == 0)
+			{
+				report_buf[1] = 0;
+				memcpy(&report_buf[2], (uint8_t *)&(params_report), 62);
+			}
+			else
+			{
+				report_buf[1] = 1;
+				memset(report_buf + 2, 0, 62);
+				// Optional trailer in unused space, outside params_report_t.
+				// Older clients ignore it. CPUID is little-endian.
+				uint32_t cpu = SCB->CPUID;
+				memcpy(report_buf + 56, "FJHW", 4);
+				memcpy(report_buf + 60, &cpu, sizeof(cpu));
+				memcpy(&report_buf[2], (uint8_t *)&(params_report) + 62, sizeof(params_report_t) - 62);
+			}
+
+			// send params report
+			if (USB_CUSTOM_HID_SendReport(2, report_buf, 64) == 0)
+			{
+				report = !report;
+			}
+		}
+	}
+}
+
 void TIM2_IRQHandler(void)
 {
-	uint8_t						report_buf[64];
-	uint8_t						pos = 0;
 	app_config_t			tmp_app_config;
 	
 	if (TIM_GetITStatus(TIM2, TIM_IT_Update))
@@ -203,71 +296,6 @@ void TIM2_IRQHandler(void)
 		millis = GetMillis();
 		
 		AppConfigGet(&tmp_app_config);
-		
-		// check if it is time to send joystick data
-		if (millis - joy_millis >= dev_config.exchange_period_ms )
-		{
-			joy_millis = millis;
-				
-			// getting fresh data to joystick report buffer
-			ButtonsGet(joy_report.button_data, 
-								 params_report.log_button_data, 
-								 params_report.phy_button_data, 
-								 &params_report.shift_button_data);
-			AnalogGet(joy_report.axis_data, NULL, params_report.raw_axis_data);	
-			POVsGet(joy_report.pov_data);
-			
-			// fill joystick report buffer
-			report_buf[pos++] = REPORT_ID_JOY;			
-			if (tmp_app_config.buttons_cnt > 0)
-			{
-				memcpy(&report_buf[pos], joy_report.button_data, MAX_BUTTONS_NUM/8);
-				pos += (tmp_app_config.buttons_cnt - 1)/8 + 1;
-			}
-			for (uint8_t i=0; i<MAX_AXIS_NUM; i++)
-			{
-					if (tmp_app_config.axis & (1<<i))
-					{
-						report_buf[pos++] = (uint8_t) (joy_report.axis_data[i] & 0xFF);
-						report_buf[pos++] = (uint8_t) (joy_report.axis_data[i] >> 8);							
-					}
-			}
-			for (uint8_t i=0; i<MAX_POVS_NUM; i++)
-			{
-					if (tmp_app_config.pov & (1<<i))
-					{
-						report_buf[pos++] = joy_report.pov_data[i];
-					}
-			}
-			// send joystick report
-			if (USB_CUSTOM_HID_SendReport(1, report_buf, pos) == 0) ButtonsReportSent();
-		
-			// fill params report buffer
-			if (configurator_millis > millis)
-			{
-				static uint8_t report = 0;
-				report_buf[0] = REPORT_ID_PARAM;
-				params_report.firmware_version = FIRMWARE_VERSION;
-				memcpy(params_report.axis_data, joy_report.axis_data, sizeof(params_report.axis_data));
-				
-				if (report == 0)
-				{
-					report_buf[1] = 0;
-					memcpy(&report_buf[2], (uint8_t *)&(params_report), 62);
-				}
-				else
-				{
-					report_buf[1] = 1;
-					memcpy(&report_buf[2], (uint8_t *)&(params_report) + 62, sizeof(params_report_t) - 62);
-				}
-				
-				// send params report
-				if (USB_CUSTOM_HID_SendReport(2, report_buf, 64) == 0)
-				{
-					report = !report;
-				}
-			}
-		}
 		
 		if (tmp_app_config.uart_tx_used && Ticks - uart_ticks >= UART_PERIOD_TICKS) // UART transmit
 		{

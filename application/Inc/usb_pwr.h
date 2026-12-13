@@ -69,6 +69,7 @@ typedef enum _DEVICE_STATE
 void Suspend(void);
 void Resume_Init(void);
 void Resume(RESUME_STATE eResumeSetVal);
+uint8_t USB_WaitForReset(void);
 RESULT PowerOn(void);
 RESULT PowerOff(void);
 /* External variables --------------------------------------------------------*/
