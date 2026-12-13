@@ -50,6 +50,7 @@
 
 #include "config.h"
 #include "crc16.h"
+#include "nrf24_config.h"
 
 /* Private typedef -----------------------------------------------------------*/
 /* Private define ------------------------------------------------------------*/
@@ -62,6 +63,7 @@ volatile extern int64_t encoder_ticks;
 volatile extern int64_t adc_ticks;
 volatile extern int64_t sensors_ticks;
 volatile extern int64_t buttons_ticks;
+extern dev_config_t dev_config;
 
 __IO uint8_t EP1_PrevXferComplete = 1;
 __IO uint8_t EP2_PrevXferComplete = 1;
@@ -123,13 +125,22 @@ void EP2_OUT_Callback(void)
 		adc_ticks = buttons_ticks = sensors_ticks = encoder_ticks = delay * TICKS_IN_MILLISECOND;
 	}
 	
-	uint8_t cfg_count = sizeof(dev_config_t) / 62;
-  uint8_t last_cfg_size = sizeof(dev_config_t) % 62;
+	uint8_t cfg_count = sizeof(dev_config_t) / 60;
+  uint8_t last_cfg_size = sizeof(dev_config_t) % 60;
 	if (last_cfg_size > 0)
 	{
 		cfg_count++;
 	}
 	
+	/* If receiver mode + transmitter connected: proxy CONFIG to transmitter via NRF24 */
+	if (dev_config.is_rx_mode && NRF24_IsTransmitterConnected () &&
+		(repotId == REPORT_ID_CONFIG_IN || repotId == REPORT_ID_CONFIG_OUT))
+	{
+		NRF24_Config_SetProxyRequest (hid_buf, 64);
+		SetEPRxStatus(ENDP2, EP_RX_VALID);
+		return;
+	}
+
 	switch (repotId)
 	{
 		case REPORT_ID_CONFIG_IN:
@@ -146,11 +157,11 @@ void EP2_OUT_Callback(void)
 				
 				if (config_in_cnt == cfg_count && last_cfg_size > 0)
 				{
-					memcpy(&tmp_buf[2], (uint8_t *) &(tmp_dev_config) + 62*(config_in_cnt-1), last_cfg_size);
+					memcpy(&tmp_buf[2], (uint8_t *) &(tmp_dev_config) + 60*(config_in_cnt-1), last_cfg_size);
 				}
 				else
 				{
-					memcpy(&tmp_buf[2], (uint8_t *) &(tmp_dev_config) + 62*(config_in_cnt-1), 62);
+					memcpy(&tmp_buf[2], (uint8_t *) &(tmp_dev_config) + 60*(config_in_cnt-1), 60);
 				}
 				
 				USB_CUSTOM_HID_SendReport(2, (uint8_t *)&(tmp_buf), 64);							
@@ -162,11 +173,11 @@ void EP2_OUT_Callback(void)
 		{
 			if (hid_buf[1] == cfg_count && last_cfg_size > 0)
 			{
-				memcpy((uint8_t *) &(tmp_dev_config) + 62*(hid_buf[1]-1), &hid_buf[2], last_cfg_size);
+				memcpy((uint8_t *) &(tmp_dev_config) + 60*(hid_buf[1]-1), &hid_buf[2], last_cfg_size);
 			}
 			else if (hid_buf[1] > 0)
 			{
-				memcpy((uint8_t *) &(tmp_dev_config) + 62*(hid_buf[1]-1), &hid_buf[2], 62);
+				memcpy((uint8_t *) &(tmp_dev_config) + 60*(hid_buf[1]-1), &hid_buf[2], 60);
 			}
 			
 			if (hid_buf[1] < cfg_count)		// request new packet

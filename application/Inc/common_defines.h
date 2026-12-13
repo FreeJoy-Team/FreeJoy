@@ -1,9 +1,9 @@
 /**
-  ******************************************************************************
-  * @file           : common_defines.h
-  * @brief          : This file contains the common defines for the app.
-  ******************************************************************************
-  */
+ ******************************************************************************
+ * @file           : common_defines.h
+ * @brief          : This file contains the common defines for the app.
+ ******************************************************************************
+ */
 
 /* Define to prevent recursive inclusion -------------------------------------*/
 #ifndef __COMMON_DEFINES_H__
@@ -20,7 +20,7 @@
 #define MAX_SHIFT_REG_NUM					4						// max 4
 #define MAX_LEDS_NUM							24
 #define NUM_RGB_LEDS    					50					// if increase dont forget calc config size CONFIG_PAGE_COUNT
-#define NUM_RGB_LEDS_SH						20
+#define NUM_RGB_LEDS_SH						30
 
 #define AXIS_MIN_VALUE						(-32767)
 #define AXIS_MAX_VALUE						(32767)
@@ -38,12 +38,12 @@
 
 enum
 {
-	REPORT_ID_JOY = 1,
-	REPORT_ID_PARAM,
-	REPORT_ID_CONFIG_IN,
-	REPORT_ID_CONFIG_OUT,
-	REPORT_ID_FIRMWARE,
-	REPORT_ID_LED,
+  REPORT_ID_JOY = 1,
+  REPORT_ID_PARAM,
+  REPORT_ID_CONFIG_IN,
+  REPORT_ID_CONFIG_OUT,
+  REPORT_ID_FIRMWARE,
+  REPORT_ID_LED,
 };
 
 

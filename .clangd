@@ -1,0 +1,25 @@
+CompileFlags:
+  Add:
+    - "-IC:/Users/123/AppData/Local/Keil_v5/ARM/Arm_Compiler_5.06u7/include"
+    - "-IC:/Users/123/AppData/Local/Keil_v5/ARM/ARMCLANG/include"
+    - "-IC:/Users/123/AppData/Local/Keil_v5/ARM/ARMCLANG/include/libcxx"
+    - "-If:/sources/FreeJoy/FreeJoy/application/Inc"
+    - "-If:/sources/FreeJoy/FreeJoy/Drivers/CMSIS/CM3/CoreSupport"
+    - "-If:/sources/FreeJoy/FreeJoy/Drivers/CMSIS/CM3/DeviceSupport/ST/STM32F10x"
+    - "-If:/sources/FreeJoy/FreeJoy/Drivers/STM32F10x_StdPeriph_Driver/inc"
+    - "-If:/sources/FreeJoy/FreeJoy/Drivers/STM32_USB-FS-Device_Driver/inc"
+    - "-If:/sources/FreeJoy/FreeJoy/utils"
+    - -DUSE_STDPERIPH_DRIVER
+    - -DSTM32F10X_MD
+    - "--target=arm-none-eabi"
+    - -mcpu=cortex-m3
+    - -mthumb
+    - -fdeclspec
+    - -fms-extensions
+  QueryDriver:
+    - "C:/Users/123/AppData/Local/Keil_v5/ARM/ARMCLANG/bin/armclang.exe"
+    - "C:/Users/123/AppData/Local/Keil_v5/ARM/ARMCC/bin/armcc.exe"
+    - "*arm-none-eabi*"
+
+Index:
+  Background: Skip

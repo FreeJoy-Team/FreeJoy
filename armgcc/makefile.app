@@ -48,7 +48,11 @@ C_SOURCES =  \
 ../application/Src/shift_registers.c \
 ../application/Src/spi.c \
 ../application/Src/i2c.c \
+<<<<<<< Updated upstream
 ../application/Src/uart.c \
+=======
+../application/Src/nrf24l01.c \
+>>>>>>> Stashed changes
 ../application/Src/stm32f10x_it.c \
 ../application/Src/usb_desc.c \
 ../application/Src/usb_endp.c \
